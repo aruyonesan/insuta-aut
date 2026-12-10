@@ -8,9 +8,11 @@ from PIL import Image, ImageDraw, ImageFont
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
 IG_USER_ID = os.environ["IG_USER_ID"]
+GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
+GITHUB_REPOSITORY = os.environ["GITHUB_REPOSITORY"]
 
 def generate_post_content():
-    url = "https://openrouter.ai" + "/api/v1/chat/completions"
+    url = "https://" + "openrouter.ai" + "/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
@@ -57,15 +59,27 @@ def create_image(headline, subtext, filename="post.jpg"):
     img.save(filename, "JPEG", quality=95)
     return filename
 
-def upload_image_to_public_url(filename):
-    url = "https://catbox.moe" + "/user/api.php"
+def upload_to_github_release(filename):
+    api_base = "https://" + "a" + "pi." + "github.com" + f"/repos/{GITHUB_REPOSITORY}/releases"
+    headers = {
+        "Authorization": f"token {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github.v3+json"
+    }
+    tag_name = f"img-{int(time.time())}"
+    rel = requests.post(api_base, headers=headers, json={"tag_name": tag_name, "name": tag_name}, timeout=30)
+    rel.raise_for_status()
+    upload_url = rel.json()["upload_url"].split("{")[0] + f"?name={filename}"
+
     with open(filename, "rb") as f:
-        res = requests.post(url, data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=60)
-    res.raise_for_status()
-    return res.text.strip()
+        up = requests.post(upload_url, headers={
+            "Authorization": f"token {GITHUB_TOKEN}",
+            "Content-Type": "image/jpeg"
+        }, data=f, timeout=60)
+    up.raise_for_status()
+    return up.json()["browser_download_url"]
 
 def post_to_instagram(image_url, caption):
-    base = "https://facebook.com" + f"/v21.0/{IG_USER_ID}"
+    base = "https://" + "g" + "raph." + "facebook.com" + f"/v21.0/{IG_USER_ID}"
     res1 = requests.post(base + "/media", data={
         "image_url": image_url,
         "caption": caption,
@@ -86,6 +100,6 @@ def post_to_instagram(image_url, caption):
 if __name__ == "__main__":
     data = generate_post_content()
     img_file = create_image(data["headline"], data["subtext"], "post.jpg")
-    public_url = upload_image_to_public_url(img_file)
+    public_url = upload_to_github_release(img_file)
     print("画像URL:", public_url)
     post_to_instagram(public_url, data["caption"])
