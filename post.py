@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
 
 def generate_post_content():
-    url = "https://openrouter.ai"
+        url = "https://openrouter.ai"
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
