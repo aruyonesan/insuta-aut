@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import random
@@ -24,8 +25,20 @@ GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
 GITHUB_REPOSITORY = os.environ["GITHUB_REPOSITORY"]
 
 def load_products():
-    with open("products.json", "r", encoding="utf-8") as f:
-        return json.load(f)
+    # products.json が存在して中身があれば読み込み、空や未作成なら自動トレンド生成モードにする
+    if os.path.exists("products.json"):
+        try:
+            with open("products.json", "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list) and len(data) > 0:
+                    return data
+        except Exception:
+            pass
+    return [{
+        "name": "今SNSで話題の最新時短ガジェット（AIにおまかせ選定）",
+        "features": "毎日の家事やデスクワークのストレスが激減する便利アイテム",
+        "cta": "気になった人はプロフィールのリンクからチェックしてね👇"
+    }]
 
 def generate_post_content(product):
     url = "https://" + "openrouter.ai" + "/api/v1/chat/completions"
@@ -40,9 +53,9 @@ def generate_post_content(product):
     誘導文：{product['cta']}
     文章のトーン：{TONE_STYLE}
 
-    以下のJSON形式のみで出力してください（余計な文章は一切不要です）。
+    必ず以下のJSON形式のみを出力してください。挨拶や説明は一切書かないでください。
     {{
-      "badge": "上部に載せる短いラベル（例：QOL爆上がり / 買って正解 など10文字以内）",
+      "badge": "上部に載せる短いラベル（10文字以内）",
       "headline": "画面中央に大きく載せるキャッチコピー（18文字以内）",
       "subtext": "画面に載せる具体的なメリット解説（55文字以内）",
       "caption": "Instagramの投稿キャプション（1行目に強いフック、箇条書きメリット3つ、最後に誘導文『{product['cta']}』、ハッシュタグ10個を含む）"
@@ -52,19 +65,31 @@ def generate_post_content(product):
         "model": "openrouter/free",
         "messages": [{"role": "user", "content": prompt}]
     }
-    res = requests.post(url, headers=headers, json=data, timeout=60)
-    res.raise_for_status()
-    content = res.json()["choices"][0]["message"]["content"]
-    content = content.replace("```json", "").replace("```", "").strip()
-    return json.loads(content)
+
+    for attempt in range(3):
+        try:
+            res = requests.post(url, headers=headers, json=data, timeout=60)
+            res.raise_for_status()
+            content = res.json()["choices"][0]["message"]["content"]
+            match = re.search(r'\{.*\}', content, re.DOTALL)
+            if match:
+                return json.loads(match.group(0))
+        except Exception as e:
+            print(f"リトライ中 ({attempt + 1}/3):", e)
+            time.sleep(3)
+
+    return {
+        "badge": "買って大正解！",
+        "headline": "毎日が劇的に変わる神アイテム",
+        "subtext": product["features"][:50],
+        "caption": f"これ使ったらもう手放せない…！\n\n✅ {product['features']}\n\n{product['cta']}\n\n#便利グッズ #時短アイテム #ガジェット #買ってよかった #暮らしを整える"
+    }
 
 def create_vertical_reel_video(badge, headline, subtext, video_filename="reel.mp4"):
-    # 縦型リールサイズ（1080x1920）のベース画像を生成
     width, height = 1080, 1920
     img = Image.new("RGB", (width, height), color=THEME_BG)
     draw = ImageDraw.Draw(img)
 
-    # 上下の安全領域（セーフゾーン）内に枠を配置
     draw.rounded_rectangle([50, 220, width - 50, height - 280], radius=35, outline=THEME_ACCENT, width=6)
 
     font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
@@ -96,7 +121,6 @@ def create_vertical_reel_video(badge, headline, subtext, video_filename="reel.mp
     base_img = "base_frame.jpg"
     img.save(base_img, "JPEG", quality=95)
 
-    # FFmpegでゆっくりズームインする縦型MP4動画（30fps）に変換
     total_frames = VIDEO_SECONDS * 30
     cmd = [
         "ffmpeg", "-y",
@@ -133,7 +157,6 @@ def upload_to_github_release(filename):
 
 def post_reel_to_instagram(video_url, caption):
     base = "https://" + "g" + "raph." + "facebook.com" + f"/v21.0/{IG_USER_ID}"
-    # 1. リール動画コンテナ作成
     res1 = requests.post(base + "/media", data={
         "media_type": "REELS",
         "video_url": video_url,
@@ -144,10 +167,8 @@ def post_reel_to_instagram(video_url, caption):
     res1.raise_for_status()
     creation_id = res1.json()["id"]
 
-    # 動画はInstagram側のエンコード処理に少し時間がかかるため25秒待機
     time.sleep(25)
 
-    # 2. リール公開
     res2 = requests.post(base + "/media_publish", data={
         "creation_id": creation_id,
         "access_token": IG_ACCESS_TOKEN
