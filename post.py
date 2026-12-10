@@ -1,10 +1,13 @@
 import os
 import json
+import time
 import textwrap
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
+IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
+IG_USER_ID = os.environ["IG_USER_ID"]
 
 def generate_post_content():
     url = "https://openrouter.ai" + "/api/v1/chat/completions"
@@ -54,8 +57,35 @@ def create_image(headline, subtext, filename="post.jpg"):
     img.save(filename, "JPEG", quality=95)
     return filename
 
+def upload_image_to_public_url(filename):
+    url = "https://catbox.moe" + "/user/api.php"
+    with open(filename, "rb") as f:
+        res = requests.post(url, data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=60)
+    res.raise_for_status()
+    return res.text.strip()
+
+def post_to_instagram(image_url, caption):
+    base = "https://facebook.com" + f"/v21.0/{IG_USER_ID}"
+    res1 = requests.post(base + "/media", data={
+        "image_url": image_url,
+        "caption": caption,
+        "access_token": IG_ACCESS_TOKEN
+    }, timeout=30)
+    res1.raise_for_status()
+    creation_id = res1.json()["id"]
+
+    time.sleep(10)
+
+    res2 = requests.post(base + "/media_publish", data={
+        "creation_id": creation_id,
+        "access_token": IG_ACCESS_TOKEN
+    }, timeout=30)
+    res2.raise_for_status()
+    print("Instagram本番投稿成功:", res2.json())
+
 if __name__ == "__main__":
     data = generate_post_content()
-    create_image(data["headline"], data["subtext"], "post.jpg")
-    print("生成されたタイトル:", data["headline"])
-    print("生成されたキャプション:\n", data["caption"])
+    img_file = create_image(data["headline"], data["subtext"], "post.jpg")
+    public_url = upload_image_to_public_url(img_file)
+    print("画像URL:", public_url)
+    post_to_instagram(public_url, data["caption"])
