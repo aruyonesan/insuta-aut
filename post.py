@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
 
 def generate_post_content():
-        url = "https://openrouter.ai"
+    url = "https://openrouter.ai" + "/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
@@ -22,7 +22,7 @@ def generate_post_content():
     }
     """
     data = {
-        "model": "deepseek/deepseek-chat-v3-0324:free",
+        "model": "openrouter/free",
         "messages": [{"role": "user", "content": prompt}]
     }
     res = requests.post(url, headers=headers, json=data, timeout=60)
