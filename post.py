@@ -1,13 +1,20 @@
 import os
 import re
+import sys
 import json
 import time
 import random
 import asyncio
 import textwrap
 import subprocess
+
+try:
+    import edge_tts
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "edge-tts"])
+    import edge_tts
+
 import requests
-import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
 # ==========================================
@@ -130,7 +137,6 @@ async def _generate_tts_async(text, out_mp3):
 def generate_voice_audio(text, out_mp3):
     clean_speech = strip_emoji(text) or "こちらをチェックしてみてください。"
     asyncio.run(_generate_tts_async(clean_speech, out_mp3))
-    # ffprobeで正確な音声の長さ（秒）を取得
     cmd = [
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",
@@ -219,7 +225,6 @@ def create_buzz_reel_video(content_data, video_filename="reel.mp4"):
 
         audio_name = f"voice_{idx}.mp3"
         audio_sec = generate_voice_audio(narration, audio_name)
-        # 音声が終わった後に少し余韻（0.35秒）を持たせる
         clip_duration = round(max(2.2, audio_sec + 0.35), 2)
         frames = int(clip_duration * 30)
 
