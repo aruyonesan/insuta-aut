@@ -1,9 +1,21 @@
 import os
 import json
 import time
+import random
 import textwrap
+import subprocess
 import requests
 from PIL import Image, ImageDraw, ImageFont
+
+# ==========================================
+# ★ カスタマイズ設定エリア
+# ==========================================
+THEME_BG = (18, 22, 33)       # 背景色（ダークネイビー）
+THEME_ACCENT = (255, 195, 40) # 枠線・バッジの色（ゴールド）
+THEME_BTN = (255, 85, 85)     # 下部ボタンの色（コーラルレッド）
+TONE_STYLE = "親友に本音でおすすめするような親しみやすいタメ口と丁寧語のミックス"
+VIDEO_SECONDS = 8             # リール動画の長さ（秒）
+# ==========================================
 
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
 IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
@@ -11,20 +23,30 @@ IG_USER_ID = os.environ["IG_USER_ID"]
 GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
 GITHUB_REPOSITORY = os.environ["GITHUB_REPOSITORY"]
 
-def generate_post_content():
+def load_products():
+    with open("products.json", "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def generate_post_content(product):
     url = "https://" + "openrouter.ai" + "/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
     }
-    prompt = """
-    Instagramでバズりやすい「便利ガジェット・時短アイテム」の投稿を1つ作成してください。
-    以下のJSON形式のみで出力してください（余計な文章は不要です）。
-    {
-      "headline": "画像に大きく載せるキャッチコピー（25文字以内）",
-      "subtext": "画像に載せる短い解説（60文字以内）",
-      "caption": "Instagramの投稿キャプション（フックとなる1行目、メリット3つ、コメント誘導文、ハッシュタグ10個を含む）"
-    }
+    prompt = f"""
+    Instagramのリール動画でバズりやすい商品紹介投稿を作成してください。
+    紹介する商品：{product['name']}
+    商品の特徴：{product['features']}
+    誘導文：{product['cta']}
+    文章のトーン：{TONE_STYLE}
+
+    以下のJSON形式のみで出力してください（余計な文章は一切不要です）。
+    {{
+      "badge": "上部に載せる短いラベル（例：QOL爆上がり / 買って正解 など10文字以内）",
+      "headline": "画面中央に大きく載せるキャッチコピー（18文字以内）",
+      "subtext": "画面に載せる具体的なメリット解説（55文字以内）",
+      "caption": "Instagramの投稿キャプション（1行目に強いフック、箇条書きメリット3つ、最後に誘導文『{product['cta']}』、ハッシュタグ10個を含む）"
+    }}
     """
     data = {
         "model": "openrouter/free",
@@ -36,28 +58,59 @@ def generate_post_content():
     content = content.replace("```json", "").replace("```", "").strip()
     return json.loads(content)
 
-def create_image(headline, subtext, filename="post.jpg"):
-    width, height = 1080, 1080
-    img = Image.new("RGB", (width, height), color=(25, 28, 36))
+def create_vertical_reel_video(badge, headline, subtext, video_filename="reel.mp4"):
+    # 縦型リールサイズ（1080x1920）のベース画像を生成
+    width, height = 1080, 1920
+    img = Image.new("RGB", (width, height), color=THEME_BG)
     draw = ImageDraw.Draw(img)
 
-    draw.rectangle([40, 40, width - 40, height - 40], outline=(255, 200, 60), width=8)
+    # 上下の安全領域（セーフゾーン）内に枠を配置
+    draw.rounded_rectangle([50, 220, width - 50, height - 280], radius=35, outline=THEME_ACCENT, width=6)
 
     font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
     if not os.path.exists(font_path):
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
-    title_font = ImageFont.truetype(font_path, 68)
-    sub_font = ImageFont.truetype(font_path, 42)
+    badge_font = ImageFont.truetype(font_path, 42)
+    title_font = ImageFont.truetype(font_path, 82)
+    sub_font = ImageFont.truetype(font_path, 46)
+    cta_font = ImageFont.truetype(font_path, 38)
 
-    wrapped_title = textwrap.fill(headline, width=12)
+    # 上部ゴールドバッジ
+    draw.rounded_rectangle([260, 310, 820, 400], radius=45, fill=THEME_ACCENT)
+    draw.text((540, 355), badge, fill=THEME_BG, font=badge_font, anchor="mm")
+
+    # メインタイトル
+    wrapped_title = textwrap.fill(headline, width=9)
+    draw.multiline_text((540, 720), wrapped_title, fill=(255, 255, 255), font=title_font, anchor="mm", align="center", spacing=28)
+
+    # 解説ボックス
+    draw.rounded_rectangle([100, 1020, 980, 1320], radius=25, fill=(32, 38, 54))
     wrapped_sub = textwrap.fill(subtext, width=18)
+    draw.multiline_text((540, 1170), wrapped_sub, fill=(220, 230, 245), font=sub_font, anchor="mm", align="center", spacing=18)
 
-    draw.multiline_text((100, 240), wrapped_title, fill=(255, 220, 80), font=title_font, spacing=20)
-    draw.multiline_text((100, 620), wrapped_sub, fill=(240, 240, 240), font=sub_font, spacing=16)
+    # 下部誘導バー
+    draw.rounded_rectangle([140, 1430, 940, 1530], radius=50, fill=THEME_BTN)
+    draw.text((540, 1480), "詳細はプロフィールのリンクから👇", fill=(255, 255, 255), font=cta_font, anchor="mm")
 
-    img.save(filename, "JPEG", quality=95)
-    return filename
+    base_img = "base_frame.jpg"
+    img.save(base_img, "JPEG", quality=95)
+
+    # FFmpegでゆっくりズームインする縦型MP4動画（30fps）に変換
+    total_frames = VIDEO_SECONDS * 30
+    cmd = [
+        "ffmpeg", "-y",
+        "-loop", "1",
+        "-i", base_img,
+        "-vf", f"zoompan=z='min(zoom+0.0012,1.12)':d={total_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920",
+        "-c:v", "libx264",
+        "-t", str(VIDEO_SECONDS),
+        "-pix_fmt", "yuv420p",
+        "-r", "30",
+        video_filename
+    ]
+    subprocess.run(cmd, check=True)
+    return video_filename
 
 def upload_to_github_release(filename):
     api_base = "https://" + "a" + "pi." + "github.com" + f"/repos/{GITHUB_REPOSITORY}/releases"
@@ -65,7 +118,7 @@ def upload_to_github_release(filename):
         "Authorization": f"token {GITHUB_TOKEN}",
         "Accept": "application/vnd.github.v3+json"
     }
-    tag_name = f"img-{int(time.time())}"
+    tag_name = f"vid-{int(time.time())}"
     rel = requests.post(api_base, headers=headers, json={"tag_name": tag_name, "name": tag_name}, timeout=30)
     rel.raise_for_status()
     upload_url = rel.json()["upload_url"].split("{")[0] + f"?name={filename}"
@@ -73,40 +126,45 @@ def upload_to_github_release(filename):
     with open(filename, "rb") as f:
         up = requests.post(upload_url, headers={
             "Authorization": f"token {GITHUB_TOKEN}",
-            "Content-Type": "image/jpeg"
-        }, data=f, timeout=60)
+            "Content-Type": "video/mp4"
+        }, data=f, timeout=120)
     up.raise_for_status()
     return up.json()["browser_download_url"]
 
-def post_to_instagram(image_url, caption):
+def post_reel_to_instagram(video_url, caption):
     base = "https://" + "g" + "raph." + "facebook.com" + f"/v21.0/{IG_USER_ID}"
+    # 1. リール動画コンテナ作成
     res1 = requests.post(base + "/media", data={
-        "image_url": image_url,
+        "media_type": "REELS",
+        "video_url": video_url,
         "caption": caption,
+        "share_to_feed": "true",
         "access_token": IG_ACCESS_TOKEN
     }, timeout=30)
     res1.raise_for_status()
     creation_id = res1.json()["id"]
 
-    time.sleep(10)
+    # 動画はInstagram側のエンコード処理に少し時間がかかるため25秒待機
+    time.sleep(25)
 
+    # 2. リール公開
     res2 = requests.post(base + "/media_publish", data={
         "creation_id": creation_id,
         "access_token": IG_ACCESS_TOKEN
     }, timeout=30)
     res2.raise_for_status()
-    print("Instagram本番投稿成功:", res2.json()
-    
-    if __name__ == "__main__":
-    selected_product = random.choice(PRODUCTS)
-    data = generate_post_content(selected_product)
+    print("Instagramリール動画投稿成功:", res2.json())
 
-    # ★ステマ規制・Amazon規約対策の必須表記を自動で先頭と末尾に追加
+if __name__ == "__main__":
+    products = load_products()
+    selected = random.choice(products)
+    data = generate_post_content(selected)
+
     pr_header = "【PR】\n"
     affiliate_footer = "\n\n※本投稿はアフィリエイト広告を含みます。\n※Amazonのアソシエイトとして、適格販売により収入を得ています。"
     full_caption = pr_header + data["caption"] + affiliate_footer
 
-    img_file = create_image(data["badge"], data["headline"], data["subtext"], selected_product["keyword"], "post.jpg")
-    public_url = upload_to_github_release(img_file)
-    print("画像URL:", public_url)
-    post_to_instagram(public_url, full_caption)
+    video_file = create_vertical_reel_video(data["badge"], data["headline"], data["subtext"], "reel.mp4")
+    public_url = upload_to_github_release(video_file)
+    print("動画URL:", public_url)
+    post_reel_to_instagram(public_url, full_caption)
