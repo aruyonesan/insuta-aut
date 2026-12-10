@@ -25,7 +25,6 @@ GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
 GITHUB_REPOSITORY = os.environ["GITHUB_REPOSITORY"]
 
 def load_products():
-    # products.json が存在して中身があれば読み込み、空や未作成なら自動トレンド生成モードにする
     if os.path.exists("products.json"):
         try:
             with open("products.json", "r", encoding="utf-8") as f:
@@ -101,20 +100,16 @@ def create_vertical_reel_video(badge, headline, subtext, video_filename="reel.mp
     sub_font = ImageFont.truetype(font_path, 46)
     cta_font = ImageFont.truetype(font_path, 38)
 
-    # 上部ゴールドバッジ
     draw.rounded_rectangle([260, 310, 820, 400], radius=45, fill=THEME_ACCENT)
     draw.text((540, 355), badge, fill=THEME_BG, font=badge_font, anchor="mm")
 
-    # メインタイトル
     wrapped_title = textwrap.fill(headline, width=9)
     draw.multiline_text((540, 720), wrapped_title, fill=(255, 255, 255), font=title_font, anchor="mm", align="center", spacing=28)
 
-    # 解説ボックス
     draw.rounded_rectangle([100, 1020, 980, 1320], radius=25, fill=(32, 38, 54))
     wrapped_sub = textwrap.fill(subtext, width=18)
     draw.multiline_text((540, 1170), wrapped_sub, fill=(220, 230, 245), font=sub_font, anchor="mm", align="center", spacing=18)
 
-    # 下部誘導バー
     draw.rounded_rectangle([140, 1430, 940, 1530], radius=50, fill=THEME_BTN)
     draw.text((540, 1480), "詳細はプロフィールのリンクから👇", fill=(255, 255, 255), font=cta_font, anchor="mm")
 
@@ -156,7 +151,10 @@ def upload_to_github_release(filename):
     return up.json()["browser_download_url"]
 
 def post_reel_to_instagram(video_url, caption):
-    base = "https://" + "g" + "raph." + "facebook.com" + f"/v21.0/{IG_USER_ID}"
+    root = "https://" + "g" + "raph." + "facebook.com" + "/v21.0"
+    base = f"{root}/{IG_USER_ID}"
+
+    # 1. リール動画コンテナ作成
     res1 = requests.post(base + "/media", data={
         "media_type": "REELS",
         "video_url": video_url,
@@ -167,8 +165,21 @@ def post_reel_to_instagram(video_url, caption):
     res1.raise_for_status()
     creation_id = res1.json()["id"]
 
-    time.sleep(25)
+    # 2. Instagram側の動画処理が完了（FINISHED）するまで最大90秒待機
+    for _ in range(18):
+        time.sleep(5)
+        st = requests.get(f"{root}/{creation_id}", params={
+            "fields": "status_code",
+            "access_token": IG_ACCESS_TOKEN
+        }, timeout=30).json()
+        code = st.get("status_code")
+        print("動画処理ステータス:", code)
+        if code == "FINISHED":
+            break
+        if code == "ERROR":
+            raise RuntimeError(f"Instagram側で動画エラー: {st}")
 
+    # 3. リール公開
     res2 = requests.post(base + "/media_publish", data={
         "creation_id": creation_id,
         "access_token": IG_ACCESS_TOKEN
