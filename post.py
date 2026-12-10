@@ -3,19 +3,27 @@ import re
 import json
 import time
 import random
+import asyncio
 import textwrap
 import subprocess
 import requests
+import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
 # ==========================================
 # ★ カスタマイズ設定エリア
 # ==========================================
-THEME_BG = (18, 22, 33)       # 背景色（ダークネイビー）
-THEME_ACCENT = (255, 195, 40) # 枠線・バッジの色（ゴールド）
-THEME_BTN = (255, 85, 85)     # 下部ボタンの色（コーラルレッド）
-TONE_STYLE = "親友に本音でおすすめするような親しみやすいタメ口と丁寧語のミックス"
-VIDEO_SECONDS = 8             # リール動画の長さ（秒）
+THEME_BG = (14, 17, 26)        # 背景色（深いダークネイビー）
+THEME_CARD = (26, 31, 46)      # カード背景色
+THEME_ACCENT = (255, 200, 45)  # アクセント（ゴールドイエロー）
+THEME_BTN = (255, 75, 85)      # 誘導ボタン（鮮やかなレッド）
+TONE_STYLE = "SNSでバズるショート動画のように、短くテンポが良く、思わず保存したくなる強い言葉選び"
+
+# 解説ボイスの設定（お好みで変更可能）
+# 女性（明るくハキハキ）: "ja-JP-NanamiNeural"
+# 男性（落ち着いた解説風）: "ja-JP-KeitaNeural"
+VOICE_NAME = "ja-JP-NanamiNeural"
+VOICE_RATE = "+15%"            # 少し早口（+15%）にするとリールで離脱されにくい
 # ==========================================
 
 OPENROUTER_API_KEY = os.environ["OPENROUTER_API_KEY"]
@@ -23,6 +31,14 @@ IG_ACCESS_TOKEN = os.environ["IG_ACCESS_TOKEN"]
 IG_USER_ID = os.environ["IG_USER_ID"]
 GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
 GITHUB_REPOSITORY = os.environ["GITHUB_REPOSITORY"]
+
+def strip_emoji(text):
+    """NotoSansCJKで文字化け[×]になる絵文字を動画描画用テキストから除去する"""
+    return re.sub(
+        r'[^\w\s\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uFF00-\uFFEF!！?？・。、,.\-ー（）()「」『』【】〜～/／:：>＞<＜+＋%％&＆]',
+        '',
+        str(text)
+    ).strip()
 
 def load_products():
     if os.path.exists("products.json"):
@@ -34,9 +50,9 @@ def load_products():
         except Exception:
             pass
     return [{
-        "name": "今SNSで話題の最新時短ガジェット（AIにおまかせ選定）",
-        "features": "毎日の家事やデスクワークのストレスが激減する便利アイテム",
-        "cta": "気になった人はプロフィールのリンクからチェックしてね👇"
+        "name": "スマホ充電のストレスが消える神アイテム3選（軽量5000mAhバッテリー・大容量10000mAhバッテリー・磁石でまとまる充電ケーブル）",
+        "features": "①直挿しできる軽めの5000mAhモバイルバッテリー、②旅行も安心の大容量10000mAhバッテリー、③磁石で勝手にまとまる絡まない充電ケーブルの最強セット",
+        "cta": "紹介した3つはプロフィールのリンク（lit.link）にまとめてるよ👇"
     }]
 
 def generate_post_content(product):
@@ -45,19 +61,33 @@ def generate_post_content(product):
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
     }
+    features_text = product.get("features") or product.get("feature") or ""
+    cta_text = product.get("cta") or "気になった人はプロフィールのリンクからチェックしてね👇"
+
     prompt = f"""
-    Instagramのリール動画でバズりやすい商品紹介投稿を作成してください。
-    紹介する商品：{product['name']}
-    商品の特徴：{product['features']}
-    誘導文：{product['cta']}
+    Instagramのリール動画で10万再生を狙える「音声解説付きショート動画」の構成を作成してください。
+    紹介する商品・テーマ：{product['name']}
+    商品の特徴：{features_text}
+    誘導文：{cta_text}
     文章のトーン：{TONE_STYLE}
 
+    ※重要1：hook_tag、hook_title、point1_title、point1_body、point2_title、point2_body、point3_title、point3_bodyは画像に描画するため、絵文字は絶対に使わないでください。
+    ※重要2：narration_0〜3はAI音声が読み上げる台本です。自然な話し言葉で、記号や絵文字を入れずに書いてください。
     必ず以下のJSON形式のみを出力してください。挨拶や説明は一切書かないでください。
     {{
-      "badge": "上部に載せる短いラベル（10文字以内）",
-      "headline": "画面中央に大きく載せるキャッチコピー（18文字以内）",
-      "subtext": "画面に載せる具体的なメリット解説（55文字以内）",
-      "caption": "Instagramの投稿キャプション（1行目に強いフック、箇条書きメリット3つ、最後に誘導文『{product['cta']}』、ハッシュタグ10個を含む）"
+      "hook_tag": "冒頭の煽りラベル（10文字以内・絵文字禁止）",
+      "hook_title": "1枚目の表紙タイトル（思わず手が止まる強いフック18文字以内・絵文字禁止）",
+      "narration_0": "1枚目の読み上げ音声（25文字以内。例：まだこれ使ってないの？毎日が変わる神ガジェットを紹介するよ！）",
+      "point1_title": "2枚目の見出し（14文字以内・絵文字禁止）",
+      "point1_body": "2枚目の解説文（38文字以内・絵文字禁止）",
+      "narration_1": "2枚目の読み上げ音声（45文字以内。画面の補足をわかりやすく解説）",
+      "point2_title": "3枚目の見出し（14文字以内・絵文字禁止）",
+      "point2_body": "3枚目の解説文（38文字以内・絵文字禁止）",
+      "narration_2": "3枚目の読み上げ音声（45文字以内。画面の補足をわかりやすく解説）",
+      "point3_title": "4枚目の見出し（14文字以内・絵文字禁止）",
+      "point3_body": "4枚目の解説文（38文字以内・絵文字禁止）",
+      "narration_3": "4枚目の読み上げ音声（40文字以内。例：忘れずに保存して、プロフィールのリンクからチェックしてね！）",
+      "caption": "Instagramの投稿キャプション（1行目に強いフック、箇条書きメリット3つ、『保存して後で見返してね！』の一言、最後に誘導文『{cta_text}』、ハッシュタグ10個を含む）"
     }}
     """
     data = {
@@ -78,57 +108,153 @@ def generate_post_content(product):
             time.sleep(3)
 
     return {
-        "badge": "買って大正解！",
-        "headline": "毎日が劇的に変わる神アイテム",
-        "subtext": product["features"][:50],
-        "caption": f"これ使ったらもう手放せない…！\n\n✅ {product['features']}\n\n{product['cta']}\n\n#便利グッズ #時短アイテム #ガジェット #買ってよかった #暮らしを整える"
+        "hook_tag": "保存必須の神まとめ",
+        "hook_title": "毎日が劇的に変わる神ガジェット",
+        "narration_0": "これ使ったらもう手放せない！毎日が劇的に変わる神ガジェットを紹介するよ。",
+        "point1_title": "ストレスが一瞬で消える",
+        "point1_body": features_text[:36],
+        "narration_1": f"ポイントはここ。{features_text[:40]}",
+        "point2_title": "コスパ最強で失敗しない",
+        "point2_body": "一度使ったらもう手放せない定番アイテム",
+        "narration_2": "使いやすさも抜群で、一度使ったらもう手放せなくなる定番アイテムだよ。",
+        "point3_title": "迷ったらこれを買えばOK",
+        "point3_body": "忘れずに保存してプロフィールからチェック！",
+        "narration_3": "忘れずに保存して、プロフィールのリンクからぜひチェックしてみてね！",
+        "caption": f"これ使ったらもう手放せない…！\n\n✅ {features_text}\n\n📌 あとで見返せるように【保存】がおすすめ！\n{cta_text}\n\n#便利グッズ #時短アイテム #ガジェット紹介 #買ってよかった #暮らしを整える"
     }
 
-def create_vertical_reel_video(badge, headline, subtext, video_filename="reel.mp4"):
-    width, height = 1080, 1920
-    img = Image.new("RGB", (width, height), color=THEME_BG)
-    draw = ImageDraw.Draw(img)
+async def _generate_tts_async(text, out_mp3):
+    communicate = edge_tts.Communicate(text, VOICE_NAME, rate=VOICE_RATE)
+    await communicate.save(out_mp3)
 
-    draw.rounded_rectangle([50, 220, width - 50, height - 280], radius=35, outline=THEME_ACCENT, width=6)
+def generate_voice_audio(text, out_mp3):
+    clean_speech = strip_emoji(text) or "こちらをチェックしてみてください。"
+    asyncio.run(_generate_tts_async(clean_speech, out_mp3))
+    # ffprobeで正確な音声の長さ（秒）を取得
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        out_mp3
+    ]
+    out = subprocess.check_output(cmd).decode().strip()
+    return float(out)
 
+def get_fonts():
     font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
     if not os.path.exists(font_path):
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    return {
+        "tag": ImageFont.truetype(font_path, 40),
+        "hero": ImageFont.truetype(font_path, 86),
+        "num": ImageFont.truetype(font_path, 48),
+        "heading": ImageFont.truetype(font_path, 68),
+        "body": ImageFont.truetype(font_path, 46),
+        "cta": ImageFont.truetype(font_path, 38),
+        "small": ImageFont.truetype(font_path, 32),
+    }
 
-    badge_font = ImageFont.truetype(font_path, 42)
-    title_font = ImageFont.truetype(font_path, 82)
-    sub_font = ImageFont.truetype(font_path, 46)
-    cta_font = ImageFont.truetype(font_path, 38)
+def draw_progress_dots(draw, active_idx, total=4):
+    start_x = 540 - ((total - 1) * 45) // 2
+    for i in range(total):
+        cx = start_x + i * 45
+        color = THEME_ACCENT if i == active_idx else (70, 78, 100)
+        r = 12 if i == active_idx else 8
+        draw.ellipse([cx - r, 240 - r, cx + r, 240 + r], fill=color)
 
-    draw.rounded_rectangle([260, 310, 820, 400], radius=45, fill=THEME_ACCENT)
-    draw.text((540, 355), badge, fill=THEME_BG, font=badge_font, anchor="mm")
+def render_slide(filename, slide_idx, tag_text, title_text, body_text="", show_cta=False):
+    width, height = 1080, 1920
+    img = Image.new("RGB", (width, height), color=THEME_BG)
+    draw = ImageDraw.Draw(img)
+    fonts = get_fonts()
 
-    wrapped_title = textwrap.fill(headline, width=9)
-    draw.multiline_text((540, 720), wrapped_title, fill=(255, 255, 255), font=title_font, anchor="mm", align="center", spacing=28)
+    draw.rounded_rectangle([55, 200, width - 55, height - 270], radius=36, outline=THEME_ACCENT, width=5)
+    draw_progress_dots(draw, slide_idx, total=4)
 
-    draw.rounded_rectangle([100, 1020, 980, 1320], radius=25, fill=(32, 38, 54))
-    wrapped_sub = textwrap.fill(subtext, width=18)
-    draw.multiline_text((540, 1170), wrapped_sub, fill=(220, 230, 245), font=sub_font, anchor="mm", align="center", spacing=18)
+    clean_tag = strip_emoji(tag_text)
+    clean_title = strip_emoji(title_text)
+    clean_body = strip_emoji(body_text)
 
-    draw.rounded_rectangle([140, 1430, 940, 1530], radius=50, fill=THEME_BTN)
-    draw.text((540, 1480), "詳細はプロフィールのリンクから👇", fill=(255, 255, 255), font=cta_font, anchor="mm")
+    if slide_idx == 0:
+        draw.rounded_rectangle([240, 360, 840, 445], radius=42, fill=THEME_ACCENT)
+        draw.text((540, 402), clean_tag or "9割が損してる…", fill=THEME_BG, font=fonts["tag"], anchor="mm")
 
-    base_img = "base_frame.jpg"
-    img.save(base_img, "JPEG", quality=95)
+        wrapped_hero = textwrap.fill(clean_title, width=9)
+        draw.multiline_text((540, 820), wrapped_hero, fill=(255, 255, 255), font=fonts["hero"], anchor="mm", align="center", spacing=32)
 
-    total_frames = VIDEO_SECONDS * 30
-    cmd = [
+        draw.rounded_rectangle([320, 1140, 760, 1154], radius=7, fill=THEME_ACCENT)
+        draw.text((540, 1230), "最後まで見て損なし >>", fill=(190, 200, 220), font=fonts["body"], anchor="mm")
+    else:
+        num_label = f"POINT 0{slide_idx}"
+        draw.rounded_rectangle([350, 330, 730, 410], radius=40, fill=THEME_CARD, outline=THEME_ACCENT, width=3)
+        draw.text((540, 370), num_label, fill=THEME_ACCENT, font=fonts["num"], anchor="mm")
+
+        wrapped_heading = textwrap.fill(clean_title, width=10)
+        draw.multiline_text((540, 640), wrapped_heading, fill=(255, 255, 255), font=fonts["heading"], anchor="mm", align="center", spacing=24)
+
+        draw.rounded_rectangle([105, 880, 975, 1230], radius=28, fill=THEME_CARD)
+        wrapped_body = textwrap.fill(clean_body, width=17)
+        draw.multiline_text((540, 1055), wrapped_body, fill=(230, 238, 250), font=fonts["body"], anchor="mm", align="center", spacing=20)
+
+    if show_cta:
+        draw.text((540, 1340), "忘れずに【保存】して見返してね！", fill=THEME_ACCENT, font=fonts["small"], anchor="mm")
+        draw.rounded_rectangle([130, 1410, 950, 1520], radius=55, fill=THEME_BTN)
+        draw.text((540, 1465), "詳細はプロフィールのリンクから >>", fill=(255, 255, 255), font=fonts["cta"], anchor="mm")
+    else:
+        draw.text((540, 1480), "次のページへ >>", fill=(140, 150, 175), font=fonts["small"], anchor="mm")
+
+    img.save(filename, "JPEG", quality=95)
+
+def create_buzz_reel_video(content_data, video_filename="reel.mp4"):
+    slides_spec = [
+        ("slide_0.jpg", content_data.get("narration_0", ""), content_data["hook_tag"], content_data["hook_title"], "", False),
+        ("slide_1.jpg", content_data.get("narration_1", ""), "", content_data["point1_title"], content_data["point1_body"], False),
+        ("slide_2.jpg", content_data.get("narration_2", ""), "", content_data["point2_title"], content_data["point2_body"], False),
+        ("slide_3.jpg", content_data.get("narration_3", ""), "", content_data["point3_title"], content_data["point3_body"], True),
+    ]
+
+    clip_files = []
+    for idx, (img_name, narration, tag, title, body, cta) in enumerate(slides_spec):
+        render_slide(img_name, idx, tag, title, body, show_cta=cta)
+
+        audio_name = f"voice_{idx}.mp3"
+        audio_sec = generate_voice_audio(narration, audio_name)
+        # 音声が終わった後に少し余韻（0.35秒）を持たせる
+        clip_duration = round(max(2.2, audio_sec + 0.35), 2)
+        frames = int(clip_duration * 30)
+
+        clip_name = f"clip_{idx}.mp4"
+        cmd_clip = [
+            "ffmpeg", "-y",
+            "-loop", "1",
+            "-i", img_name,
+            "-i", audio_name,
+            "-vf", f"zoompan=z='min(zoom+0.0018,1.10)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920",
+            "-c:v", "libx264",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-ar", "44100",
+            "-t", str(clip_duration),
+            "-pix_fmt", "yuv420p",
+            "-r", "30",
+            clip_name
+        ]
+        subprocess.run(cmd_clip, check=True)
+        clip_files.append(clip_name)
+
+    with open("concat_list.txt", "w", encoding="utf-8") as f:
+        for c in clip_files:
+            f.write(f"file '{c}'\n")
+
+    cmd_concat = [
         "ffmpeg", "-y",
-        "-loop", "1",
-        "-i", base_img,
-        "-vf", f"zoompan=z='min(zoom+0.0012,1.12)':d={total_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920",
-        "-c:v", "libx264",
-        "-t", str(VIDEO_SECONDS),
-        "-pix_fmt", "yuv420p",
-        "-r", "30",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", "concat_list.txt",
+        "-c", "copy",
         video_filename
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd_concat, check=True)
     return video_filename
 
 def upload_to_github_release(filename):
@@ -154,7 +280,6 @@ def post_reel_to_instagram(video_url, caption):
     root = "https://" + "g" + "raph." + "facebook.com" + "/v21.0"
     base = f"{root}/{IG_USER_ID}"
 
-    # 1. リール動画コンテナ作成
     res1 = requests.post(base + "/media", data={
         "media_type": "REELS",
         "video_url": video_url,
@@ -165,7 +290,6 @@ def post_reel_to_instagram(video_url, caption):
     res1.raise_for_status()
     creation_id = res1.json()["id"]
 
-    # 2. Instagram側の動画処理が完了（FINISHED）するまで最大90秒待機
     for _ in range(18):
         time.sleep(5)
         st = requests.get(f"{root}/{creation_id}", params={
@@ -179,7 +303,6 @@ def post_reel_to_instagram(video_url, caption):
         if code == "ERROR":
             raise RuntimeError(f"Instagram側で動画エラー: {st}")
 
-    # 3. リール公開
     res2 = requests.post(base + "/media_publish", data={
         "creation_id": creation_id,
         "access_token": IG_ACCESS_TOKEN
@@ -196,7 +319,7 @@ if __name__ == "__main__":
     affiliate_footer = "\n\n※本投稿はアフィリエイト広告を含みます。\n※Amazonのアソシエイトとして、適格販売により収入を得ています。"
     full_caption = pr_header + data["caption"] + affiliate_footer
 
-    video_file = create_vertical_reel_video(data["badge"], data["headline"], data["subtext"], "reel.mp4")
+    video_file = create_buzz_reel_video(data, "reel.mp4")
     public_url = upload_to_github_release(video_file)
     print("動画URL:", public_url)
     post_reel_to_instagram(public_url, full_caption)
