@@ -95,11 +95,18 @@ def post_to_instagram(image_url, caption):
         "access_token": IG_ACCESS_TOKEN
     }, timeout=30)
     res2.raise_for_status()
-    print("Instagram本番投稿成功:", res2.json())
+    print("Instagram本番投稿成功:", res2.json()
+    
+    if __name__ == "__main__":
+    selected_product = random.choice(PRODUCTS)
+    data = generate_post_content(selected_product)
 
-if __name__ == "__main__":
-    data = generate_post_content()
-    img_file = create_image(data["headline"], data["subtext"], "post.jpg")
+    # ★ステマ規制・Amazon規約対策の必須表記を自動で先頭と末尾に追加
+    pr_header = "【PR】\n"
+    affiliate_footer = "\n\n※本投稿はアフィリエイト広告を含みます。\n※Amazonのアソシエイトとして、適格販売により収入を得ています。"
+    full_caption = pr_header + data["caption"] + affiliate_footer
+
+    img_file = create_image(data["badge"], data["headline"], data["subtext"], selected_product["keyword"], "post.jpg")
     public_url = upload_to_github_release(img_file)
     print("画像URL:", public_url)
-    post_to_instagram(public_url, data["caption"])
+    post_to_instagram(public_url, full_caption)
