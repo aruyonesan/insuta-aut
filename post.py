@@ -63,7 +63,6 @@ def load_products():
     }]
 
 def fetch_rakuten_product_image(product, out_filename="fetched_product.jpg"):
-    """楽天APIから実物の商品公式画像を自動取得して保存する（未設定時はスキップ）"""
     local_img = product.get("image", "")
     if local_img and os.path.exists(local_img):
         return local_img
@@ -124,6 +123,7 @@ def generate_post_content(product):
 
     ※重要1：hook_tag、hook_title、point1_title、point1_body、point2_title、point2_body、point3_title、point3_bodyは画像に描画するため、絵文字は絶対に使わないでください。
     ※重要2：narration_0〜3はAI音声が読み上げる台本です。テンポ良く短めに、記号や絵文字を入れずに書いてください。
+    ※重要3：captionは400文字以内で簡潔に作成してください。
     必ず以下のJSON形式のみを出力してください。挨拶や説明は一切書かないでください。
     {{
       "hook_tag": "冒頭の煽りラベル（8文字以内・絵文字禁止）",
@@ -138,7 +138,7 @@ def generate_post_content(product):
       "point3_title": "4枚目の見出し（12文字以内・絵文字禁止）",
       "point3_body": "4枚目の解説文（32文字以内・絵文字禁止）",
       "narration_3": "4枚目の読み上げ音声（32文字以内。例：保存してプロフィールのリンクから見てね！）",
-      "caption": "Instagramの投稿キャプション（1行目に強いフック、箇条書きメリット3つ、『保存して後で見返してね！』の一言、最後に誘導文『{cta_text}』、ハッシュタグ10個を含む）"
+      "caption": "Instagramの投稿キャプション（350文字以内。1行目に強いフック、メリット3つ、最後に誘導文『{cta_text}』、ハッシュタグ8個を含む）"
     }}
     """
     data = {
@@ -356,13 +356,18 @@ def post_reel_to_instagram(video_url, caption):
     root = "https://" + "g" + "raph." + "facebook.com" + "/v21.0"
     base = f"{root}/{IG_USER_ID}"
 
+    # Instagram上限(2200文字)を超えないよう安全カット
+    safe_caption = caption[:2100]
+
     res1 = requests.post(base + "/media", data={
         "media_type": "REELS",
         "video_url": video_url,
-        "caption": caption,
+        "caption": safe_caption,
         "share_to_feed": "true",
         "access_token": IG_ACCESS_TOKEN
     }, timeout=30)
+    if not res1.ok:
+        print("Instagram API エラー詳細:", res1.text)
     res1.raise_for_status()
     creation_id = res1.json()["id"]
 
@@ -383,6 +388,8 @@ def post_reel_to_instagram(video_url, caption):
         "creation_id": creation_id,
         "access_token": IG_ACCESS_TOKEN
     }, timeout=30)
+    if not res2.ok:
+        print("Instagram Publish エラー詳細:", res2.text)
     res2.raise_for_status()
     print("Instagramリール動画投稿成功:", res2.json())
 
@@ -393,7 +400,8 @@ if __name__ == "__main__":
 
     pr_header = "【PR】\n"
     affiliate_footer = "\n\n※本投稿はアフィリエイト広告を含みます。\n※Amazonのアソシエイトとして、適格販売により収入を得ています。"
-    full_caption = pr_header + data["caption"] + affiliate_footer
+    raw_body = data.get("caption", "")[:1800]
+    full_caption = pr_header + raw_body + affiliate_footer
 
     fetched_img = fetch_rakuten_product_image(selected)
 
